@@ -67,7 +67,24 @@ Module hoạt hình thiếu nhi sản xuất series **Xóm Mít Na** định d�
 5. **Asset Upload & Duyệt Video:** Người dùng tạo clip 5-8s bên ngoài (Veo, Gemini, Luma, Kling) rồi upload vào từng scene; bấm `Duyệt (APPROVE)` cho version đạt chuẩn.
 6. **Render Preflight & Assembly:** UI chặn render nếu có cảnh chưa có video approved. Khi đủ điều kiện, FFmpeg ghép nối các scene clips, đồng nhất 1080x1920 30fps MP4 có versioning mà không xóa tệp cũ.
 
-## 6. Lệnh Kiểm thử & Quality Gate
+## 6. TikTok Music Studio
+
+Mở **TikTok Music Studio** trong menu để tạo bài có lời hoặc nhạc nền theo các phong cách V-Pop, Vinahouse, lo-fi, rap, acoustic và phonk. Bạn có thể nhập lời, lấy gợi ý theo chủ đề, tải ảnh bìa hoặc tạo bìa bằng AI. Sau khi nghe thử, chọn mốc bắt đầu và độ dài để tải đoạn MP4 dọc 1080×1920.
+
+Dán link video công khai vào mục **Lấy âm thanh từ TikTok hoặc YouTube** để lưu âm thanh gốc dưới dạng MP3 trong lịch sử. Hỗ trợ link chia sẻ rút gọn và YouTube Shorts.
+
+Chọn âm thanh đã nhập trong lịch sử hoặc bấm **Xuất video từ âm thanh này** sau khi nhập. Trong **Nghe & xuất video**, chọn mốc, độ dài và ảnh bìa nếu có rồi bấm **Xuất MP4 9:16**. Video dùng âm thanh đã chọn với hình sóng nhạc.
+
+Trong mục **Soạn bài nhạc**, chọn **Chép lời từ video vừa nhập** để chép tối đa 120 giây từ bản TikTok hoặc YouTube đang chọn, hoặc bản nhập mới nhất trong lịch sử. Studio nhận dạng ngôn ngữ tự động và điền bản chép vào ô lời bài hát để bạn chỉnh lại.
+
+- `FAL_KEY` dùng cho các yêu cầu nhạc và ảnh bìa. Bạn cũng có thể nhập khóa cho phiên đang mở trong giao diện. Fal.ai có thể tính phí theo mô hình bạn gọi.
+- `GEMINI_API_KEY` dùng để gợi ý lời bằng Gemini. Khi thiếu khóa, Studio chọn ngẫu nhiên một mẫu lời theo thể loại, ngôn ngữ và chủ đề. Bấm **Gợi ý lời** lần nữa để đổi bản.
+- `FFMPEG_PATH` trỏ đến FFmpeg có `libx264` và AAC để xuất MP4. Nhạc, ảnh bìa, video và lịch sử được lưu trong `MEDIA_ROOT/tiktok-music/`.
+- `YTDLP_PATH` trỏ đến bản `yt-dlp` chính thức để tải video công khai. Nhập từ YouTube dùng Node.js 22 trở lên. FFmpeg cần `libmp3lame` để tách MP3. [Cài yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) · [Cài FFmpeg](https://ffmpeg.org/download.html)
+- `WHISPER_PATH` và `WHISPER_MODEL_PATH` trỏ đến `whisper-cli` và mô hình đa ngôn ngữ để chép lời trên máy chủ. [Bản phát hành Whisper](https://github.com/ggml-org/whisper.cpp/releases) · [Mô hình đa ngôn ngữ](https://github.com/ggml-org/whisper.cpp/tree/master/models)
+- Studio có thể tự dùng `.local-tools/ggml-base.bin` nếu đường dẫn mô hình chưa được cấu hình hoặc tệp ở đường dẫn đó bị thiếu.
+
+## 7. Lệnh Kiểm thử & Quality Gate
 
 ```bash
 # 1. Kiểm tra tính hợp lệ của Prisma Schema
@@ -88,7 +105,7 @@ pnpm build
 
 ---
 
-## 6. Tài liệu tham chiếu
+## 8. Tài liệu tham chiếu
 - Đặc tả yêu cầu: [Affiliate_AI_Studio_SPEC_VI.md](./Affiliate_AI_Studio_SPEC_VI.md)
 - Báo cáo môi trường preflight: [docs/ENVIRONMENT_REPORT.md](./docs/ENVIRONMENT_REPORT.md)
 - Ma trận tính năng TikTok: [docs/TIKTOK_CAPABILITIES.md](./docs/TIKTOK_CAPABILITIES.md)

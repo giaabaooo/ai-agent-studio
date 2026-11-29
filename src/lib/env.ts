@@ -23,6 +23,9 @@ const envSchema = z.object({
   // Resolve `ffmpeg` through PATH by default. A workstation can override this
   // locally without committing an OS-specific path.
   FFMPEG_PATH: z.string().min(1).default("ffmpeg"),
+  YTDLP_PATH: z.string().min(1).default("yt-dlp"),
+  WHISPER_PATH: z.string().min(1).default("whisper-cli"),
+  WHISPER_MODEL_PATH: z.string().default(""),
   VOICE_PROVIDER: z.enum(["MACOS_SAY", "EXTERNAL"]).default("MACOS_SAY"),
   FAL_KEY: z.string().optional().default(""),
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(""),
@@ -53,6 +56,9 @@ export const env = envSchema.parse({
   MEDIA_ROOT: process.env.MEDIA_ROOT || "./media",
   MACHINE_LABEL: process.env.MACHINE_LABEL || "MAC_OFFICE",
   FFMPEG_PATH: process.env.FFMPEG_PATH || "ffmpeg",
+  YTDLP_PATH: process.env.YTDLP_PATH || "yt-dlp",
+  WHISPER_PATH: process.env.WHISPER_PATH || "whisper-cli",
+  WHISPER_MODEL_PATH: process.env.WHISPER_MODEL_PATH || "",
   VOICE_PROVIDER: process.env.VOICE_PROVIDER || "MACOS_SAY",
   FAL_KEY: process.env.FAL_KEY || "",
   CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || "dcadn2syh",

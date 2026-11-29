@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Package,
+  Music2,
   Film,
   Sparkles,
   Flame,
@@ -15,6 +15,7 @@ import { useSidebar } from "./sidebar-context";
 
 const navItems = [
   { href: "/tiktok-dance", label: "TikTok Dance Studio", icon: Flame, highlight: true },
+  { href: "/tiktok-music", label: "TikTok Music Studio", icon: Music2 },
   { href: "/animation", label: "Kịch Bản & Series Phim", icon: Film },
   { href: "/products", label: "TikTok Affiliate (Mix Model & SP)", icon: Sparkles },
   { href: "/gallery", label: "Kho Media & Cloud Vault", icon: FolderHeart },

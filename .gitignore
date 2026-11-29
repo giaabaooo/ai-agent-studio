@@ -1,6 +1,7 @@
 # dependencies
 /node_modules
 /.pnpm-store
+/.local-tools/
 
 # next.js
 /.next/
@@ -51,3 +52,4 @@ media/tiktok-dance/jobs/
 media/tiktok-dance/references/
 media/tiktok-dance/outputs/
 media/tiktok-dance/audio/
+media/tiktok-music/

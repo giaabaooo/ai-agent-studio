@@ -37,6 +37,7 @@ export async function GET(
       ".webm": "video/webm",
       ".wav": "audio/wav",
       ".mp3": "audio/mpeg",
+      ".flac": "audio/flac",
       ".aiff": "audio/aiff",
       ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     };

@@ -3,10 +3,8 @@ import { env } from "@/lib/env";
 import fs from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import { execFile } from "child_process";
-import { promisify } from "util";
+import { matchDanceVideoDuration, muxDanceAudio, saveDanceVideo } from "@/modules/tiktok-dance/output";
 
-const execFileAsync = promisify(execFile);
 export const maxDuration = 120;
 
 export async function GET(req: NextRequest) {
@@ -133,37 +131,39 @@ export async function GET(req: NextRequest) {
         if (existsSync(fullCustomAudioPath)) {
           audioToMux = fullCustomAudioPath;
         }
-      } else if (job.referenceAudioSourcePath && existsSync(job.referenceAudioSourcePath)) {
+      } else if (!job.referenceDuration && job.referenceAudioSourcePath && existsSync(job.referenceAudioSourcePath)) {
         audioToMux = job.referenceAudioSourcePath;
       }
 
-      if (audioToMux) {
+      if (typeof job.referenceDuration === "number") {
+        const matchedFilename = `dance_final_${timestamp}.mp4`;
+        const matchedPath = path.join(outputDir, matchedFilename);
+        try {
+          const adjusted = await matchDanceVideoDuration(
+            rawVideoPath, matchedPath, job.referenceDuration, audioToMux || undefined
+          ).catch(async (error) => {
+            if (!audioToMux) throw error;
+            return matchDanceVideoDuration(rawVideoPath, matchedPath, job.referenceDuration);
+          });
+          if (adjusted) {
+            finalRelativePath = `tiktok-dance/outputs/${matchedFilename}`;
+            await fs.unlink(rawVideoPath).catch(() => {});
+          }
+        } catch {
+          await fs.unlink(matchedPath).catch(() => {});
+          return NextResponse.json({
+            success: true,
+            isCompleted: true,
+            error: "Kling đã tạo video nhưng máy chủ không thể chỉnh thời lượng theo video mẫu.",
+          });
+        }
+      } else if (audioToMux) {
         const muxedFilename = `dance_final_${timestamp}.mp4`;
         const muxedPath = path.join(outputDir, muxedFilename);
 
         try {
           console.log(`[TikTok Dance] Ghép âm thanh từ ${audioToMux} vào video...`);
-          await execFileAsync(
-            env.FFMPEG_PATH,
-            [
-              "-y",
-              "-i",
-              rawVideoPath,
-              "-i",
-              audioToMux,
-              "-map",
-              "0:v:0",
-              "-map",
-              "1:a:0?",
-              "-c:v",
-              "copy",
-              "-c:a",
-              "aac",
-              "-shortest",
-              muxedPath,
-            ],
-            { maxBuffer: 10 * 1024 * 1024 }
-          );
+          await muxDanceAudio(rawVideoPath, audioToMux, muxedPath);
 
           if (existsSync(muxedPath)) {
             finalRelativePath = `tiktok-dance/outputs/${muxedFilename}`;
@@ -174,87 +174,15 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // Save to history JSON
-      const historyFile = path.join(process.cwd(), "media", "tiktok-dance", "history.json");
-      let history: any[] = [];
-      try {
-        if (existsSync(historyFile)) {
-          const raw = await fs.readFile(historyFile, "utf-8");
-          history = JSON.parse(raw);
-        }
-      } catch {
-        history = [];
-      }
-
-      let finalVideoUrl = `/api/media/file/${finalRelativePath}`;
-      let storageProvider: "CLOUDINARY" | "LOCAL" = "LOCAL";
-      let cloudinaryPublicId: string | undefined;
-
-      // Check if Cloudinary is configured to save disk space
-      try {
-        const { cloudinaryService } = await import("@/providers/storage/cloudinary.service");
-        const { galleryService } = await import("@/modules/media/gallery.service");
-        const isCloudReady = await cloudinaryService.isConfigured();
-
-        if (isCloudReady) {
-          const fullFinalVideoPath = path.join(
-            process.cwd(),
-            "media",
-            finalRelativePath.replace(/^\/?api\/media\/file\//, "")
-          );
-          if (existsSync(fullFinalVideoPath)) {
-            const videoBuffer = await fs.readFile(fullFinalVideoPath);
-            const uploadRes = await cloudinaryService.uploadBuffer(
-              videoBuffer,
-              "video/mp4",
-              "tiktok_dance",
-              `dance_${timestamp}.mp4`
-            );
-            finalVideoUrl = uploadRes.secureUrl;
-            storageProvider = "CLOUDINARY";
-            cloudinaryPublicId = uploadRes.publicId;
-
-            // Delete heavy local video to prevent Mac disk saturation
-            await fs.unlink(fullFinalVideoPath).catch(() => {});
-          }
-        }
-
-        // Register in unified Media Vault Gallery
-        await galleryService.addItem({
-          title: `TikTok Dance Video (${job.presetId || job.mode || "Hot Trend"})`,
-          type: "video",
-          category: "tiktok_dance",
-          url: finalVideoUrl,
-          thumbnailUrl: `/api/media/file/${job.characterImageRelPath.replace(/^\/?api\/media\/file\//, "")}`,
-          storageProvider,
-          cloudinaryPublicId,
-          localPath: storageProvider === "LOCAL" ? finalRelativePath : undefined,
-          duration: typeof job.duration === "number" ? job.duration : 10,
-          metadata: {
-            jobId,
-            mode: job.mode,
-            presetId: job.presetId,
-          },
-        });
-      } catch (cloudErr) {
-        console.warn("Lỗi lưu video lên Cloudinary/Gallery:", cloudErr);
-      }
-
-      const newRecord = {
+      const newRecord = await saveDanceVideo({
         id: `dance_${timestamp}`,
         jobId,
-        videoUrl: finalVideoUrl,
         localPath: finalRelativePath,
-        storageProvider,
         characterImage: `/api/media/file/${job.characterImageRelPath.replace(/^\/?api\/media\/file\//, "")}`,
         mode: job.mode,
         presetId: job.presetId,
         duration: job.duration,
-        createdAt: new Date().toISOString(),
-      };
-
-      history.unshift(newRecord);
-      await fs.writeFile(historyFile, JSON.stringify(history.slice(0, 50), null, 2));
+      });
 
       // Remove job file on completion
       await fs.unlink(jobFilePath).catch(() => {});

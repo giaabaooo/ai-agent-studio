@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
 import { env } from "@/lib/env";
+import { getLocalDanceMediaPath, muxDanceAudio, readDanceVideoDuration, saveDanceVideo } from "@/modules/tiktok-dance/output";
+import { GeminiVideoApiError, generateGeminiVideo } from "@/providers/ai/gemini-video";
 import fs from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import { execFile } from "child_process";
-import { promisify } from "util";
-
-const execFileAsync = promisify(execFile);
 export const maxDuration = 300; // 5 mins
 
 interface DancePreset {
@@ -17,7 +16,7 @@ interface DancePreset {
   description: string;
 }
 
-export const DANCE_PRESETS: Record<string, DancePreset> = {
+const DANCE_PRESETS: Record<string, DancePreset> = {
   hip_sway: {
     id: "hip_sway",
     name: "Lắc Hông Quyến Rũ (K-Pop Beat)",
@@ -107,7 +106,7 @@ async function uploadToFalCdn(filePathOrRel: string, falKey: string): Promise<st
   const putRes = await fetch(initData.upload_url, {
     method: "PUT",
     headers: { "Content-Type": contentType },
-    body: fileBuf,
+    body: new Uint8Array(fileBuf),
   });
 
   if (!putRes.ok) {
@@ -115,6 +114,104 @@ async function uploadToFalCdn(filePathOrRel: string, falKey: string): Promise<st
   }
 
   return initData.file_url;
+}
+
+const imageMimeTypes: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
+const maxImageBytes = 10 * 1024 * 1024;
+
+async function readGeminiImage(source: string) {
+  if (/^https?:\/\//i.test(source)) {
+    const url = new URL(source);
+    if (url.origin !== "https://res.cloudinary.com" || !url.pathname.includes("/image/upload/")) {
+      throw new Error("Hãy tải ảnh nhân vật lên trước khi tạo video bằng Gemini.");
+    }
+    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15000) });
+    const mimeType = response.headers.get("content-type")?.split(";")[0] || "";
+    if (!response.ok || !response.body || !Object.values(imageMimeTypes).includes(mimeType)) {
+      throw new Error("Không tải được ảnh PNG, JPG hoặc WebP từ Cloudinary.");
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        size += chunk.value.byteLength;
+        if (size > maxImageBytes) throw new Error("Ảnh nhân vật vượt quá 10 MB.");
+        chunks.push(chunk.value);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    return { data: Buffer.concat(chunks).toString("base64"), mime_type: mimeType };
+  }
+
+  const filename = await getLocalDanceMediaPath(source);
+  const mimeType = imageMimeTypes[path.extname(filename).toLowerCase()];
+  const stat = await fs.stat(filename);
+  if (!mimeType || !stat.isFile()) throw new Error("Gemini hỗ trợ ảnh PNG, JPG và WebP.");
+  if (stat.size > maxImageBytes) throw new Error("Ảnh nhân vật vượt quá 10 MB.");
+  return { data: (await fs.readFile(filename)).toString("base64"), mime_type: mimeType };
+}
+
+async function generateWithGemini({
+  imageSource, presetId, customPrompt, duration, audioSource,
+}: {
+  imageSource: string;
+  presetId: string;
+  customPrompt: string;
+  duration: number;
+  audioSource: string;
+}) {
+  const image = await readGeminiImage(imageSource);
+  const audioPath = audioSource ? await getLocalDanceMediaPath(audioSource, "tiktok-dance/audio") : null;
+  const prompt = customPrompt.trim() || DANCE_PRESETS[presetId]?.description || DANCE_PRESETS.hip_sway.description;
+  const video = await generateGeminiVideo(
+    env.GEMINI_API_KEY.trim(),
+    [
+      { type: "image", ...image },
+      { type: "text", text: `Animate this image as the opening frame of a vertical TikTok dance or fashion clip. Preserve the adult subject's appearance, outfit, and setting. Use smooth, natural movement. Keep on-screen text and graphics out of the shot. Choreography: ${prompt}` },
+    ],
+    duration
+  );
+  if (!video) {
+    throw new Error("Gemini Omni không trả về video. Hãy thử đổi ảnh hoặc mô tả chuyển động.");
+  }
+
+  const id = `dance_gemini_${randomUUID()}`;
+  const outputDir = path.join(process.cwd(), "media", "tiktok-dance", "outputs");
+  await fs.mkdir(outputDir, { recursive: true });
+  const rawPath = path.join(outputDir, `${id}.mp4`);
+  await fs.writeFile(rawPath, Buffer.from(video, "base64"));
+
+  let filename = `${id}.mp4`;
+  let warning: string | undefined;
+  if (audioPath) {
+    const muxedPath = path.join(outputDir, `${id}_audio.mp4`);
+    try {
+      await muxDanceAudio(rawPath, audioPath, muxedPath);
+      filename = path.basename(muxedPath);
+      await fs.unlink(rawPath).catch(() => {});
+    } catch {
+      await fs.unlink(muxedPath).catch(() => {});
+      warning = "Không ghép được nhạc tải lên. Video vẫn giữ âm thanh Gemini.";
+    }
+  }
+
+  const record = await saveDanceVideo({
+    id, jobId: id, presetId, duration, mode: "preset", provider: "gemini",
+    localPath: `tiktok-dance/outputs/${filename}`,
+    characterImage: imageSource.startsWith("https://") || imageSource.startsWith("/api/media/file/")
+      ? imageSource : `/api/media/file/${imageSource.replace(/^\/?media\//, "")}`,
+  });
+  return NextResponse.json({ success: true, video: record, warning });
 }
 
 export async function POST(req: NextRequest) {
@@ -127,8 +224,47 @@ export async function POST(req: NextRequest) {
       customPrompt = "",
       referenceVideoRelPath = "",
       audioRelPath = "",
-      duration = "10", // "5" | "10" | "15" | "20" | "auto"
+      duration = "10",
     } = body;
+
+    if (body.provider === "gemini") {
+      if (mode !== "preset") {
+        return NextResponse.json({ success: false, error: "Chọn Kling AI để sao chép chuyển động từ video mẫu." }, { status: 400 });
+      }
+      if (!env.GEMINI_API_KEY.trim()) {
+        return NextResponse.json({ success: false, error: "Chưa cấu hình GEMINI_API_KEY trên máy chủ." }, { status: 400 });
+      }
+      if (typeof characterImageRelPath !== "string" || typeof presetId !== "string" ||
+          typeof customPrompt !== "string" || (audioRelPath && typeof audioRelPath !== "string")) {
+        return NextResponse.json({ success: false, error: "Thông tin tạo video Gemini không hợp lệ." }, { status: 400 });
+      }
+      const seconds = Number(duration);
+      if (!Number.isInteger(seconds) || seconds < 3 || seconds > 15) {
+        return NextResponse.json({ success: false, error: "Gemini hỗ trợ thời lượng từ 3 đến 15 giây." }, { status: 400 });
+      }
+      return await generateWithGemini({
+        imageSource: characterImageRelPath, presetId, customPrompt,
+        duration: seconds,
+        audioSource: audioRelPath || "",
+      });
+    }
+
+    let referencePath: string | undefined;
+    let referenceDuration: number | undefined;
+    if (mode === "reference_video") {
+      if (typeof referenceVideoRelPath !== "string" || !referenceVideoRelPath) {
+        return NextResponse.json({ success: false, error: "Hãy tải video mẫu lên trước." }, { status: 400 });
+      }
+      try {
+        referencePath = await getLocalDanceMediaPath(referenceVideoRelPath, "tiktok-dance/references");
+        referenceDuration = await readDanceVideoDuration(referencePath);
+      } catch {
+        return NextResponse.json({ success: false, error: "Không đọc được thời lượng video mẫu. Hãy thử lại với tệp MP4 hoặc MOV." }, { status: 400 });
+      }
+      if (referenceDuration <= 0 || referenceDuration > 30) {
+        return NextResponse.json({ success: false, error: `Video mẫu dài ${referenceDuration} giây. Kling nhận tối đa 30 giây mỗi lượt.` }, { status: 400 });
+      }
+    }
 
     const falKey = ((body.falKey as string)?.trim() || env.FAL_KEY)?.trim();
     if (!falKey) {
@@ -156,44 +292,9 @@ export async function POST(req: NextRequest) {
 
     let referenceAudioSourcePath: string | null = null;
 
-    if (mode === "reference_video" && referenceVideoRelPath) {
-      // User uploaded a reference TikTok video to copy motion from!
-      const fullRefPath = path.join(
-        process.cwd(),
-        "media",
-        referenceVideoRelPath.replace(/^\/?api\/media\/file\//, "")
-      );
-
-      let videoToProcessPath = fullRefPath;
-
-      // Handle trimming if user selected a specific duration shorter than the reference video (e.g. 10s, 15s, 20s)
-      if (duration && duration !== "auto" && duration !== "full") {
-        const targetSec = parseInt(duration, 10);
-        if (!isNaN(targetSec) && targetSec > 0) {
-          const trimmedFilename = `trimmed_${Date.now()}_${path.basename(fullRefPath)}`;
-          const trimmedDir = path.join(process.cwd(), "media", "tiktok-dance", "references");
-          await fs.mkdir(trimmedDir, { recursive: true });
-          const trimmedPath = path.join(trimmedDir, trimmedFilename);
-
-          console.log(`[TikTok Dance] Pre-trimming video mẫu về ${targetSec}s bằng FFmpeg: ${trimmedPath}`);
-          try {
-            await execFileAsync(
-              env.FFMPEG_PATH,
-              ["-y", "-ss", "0", "-i", fullRefPath, "-t", String(targetSec), "-c", "copy", trimmedPath],
-              { maxBuffer: 10 * 1024 * 1024 }
-            );
-            videoToProcessPath = trimmedPath;
-          } catch (trimErr: any) {
-            console.warn("[TikTok Dance] Lỗi pre-trim video, dùng file gốc:", trimErr.message);
-          }
-        }
-      }
-
-      referenceAudioSourcePath = videoToProcessPath;
-
-      console.log(`[TikTok Dance] Upload reference video to Fal CDN: ${videoToProcessPath}`);
-      const referenceVideoCdnUrl = await uploadToFalCdn(videoToProcessPath, falKey);
-
+    if (referencePath) {
+      referenceAudioSourcePath = referencePath;
+      const referenceVideoCdnUrl = await uploadToFalCdn(referencePath, falKey);
       // Kling Motion Control supports reference videos up to 30s
       falModel = "fal-ai/kling-video/v3/standard/motion-control";
       payload = {
@@ -258,7 +359,8 @@ export async function POST(req: NextRequest) {
       audioRelPath,
       mode,
       presetId,
-      duration: duration === "auto" ? "auto" : parseInt(duration, 10) || 10,
+      duration: referenceDuration ?? (duration === "5" ? 5 : 10),
+      referenceDuration,
       falKey,
       status: "IN_QUEUE",
       createdAt: Date.now(),
@@ -280,6 +382,12 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err: any) {
+    if (err instanceof GeminiVideoApiError) {
+      return NextResponse.json(
+        { success: false, error: err.message },
+        { status: err.status }
+      );
+    }
     console.error("Lỗi tạo video TikTok Dance:", err);
     return NextResponse.json(
       { success: false, error: err.message || "Lỗi tạo video vũ đạo" },

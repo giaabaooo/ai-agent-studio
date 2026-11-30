@@ -1,8 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
-import { Readable } from "stream";
 import path from "path";
 import { env } from "@/lib/env";
+
+function streamFile(fileStream: fs.ReadStream): ReadableStream<Uint8Array> {
+  const chunks = fileStream[Symbol.asyncIterator]();
+  let canceled = false;
+
+  // A browser can cancel a video range request while a disk read is in flight.
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await chunks.next();
+      if (canceled) return;
+
+      if (done) {
+        controller.close();
+      } else {
+        controller.enqueue(value);
+      }
+    },
+    cancel() {
+      canceled = true;
+      fileStream.destroy();
+    },
+  });
+}
 
 export async function GET(
   req: NextRequest,
@@ -50,10 +72,7 @@ export async function GET(
       const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
       const chunkSize = end - start + 1;
 
-      const fileStream = fs.createReadStream(fullPath, { start, end });
-      const webStream = Readable.toWeb(fileStream) as ReadableStream<Uint8Array>;
-
-      return new NextResponse(webStream, {
+      return new NextResponse(streamFile(fs.createReadStream(fullPath, { start, end })), {
         status: 206,
         headers: {
           "Content-Range": `bytes ${start}-${end}/${fileSize}`,
@@ -64,10 +83,7 @@ export async function GET(
       });
     }
 
-    const fileStream = fs.createReadStream(fullPath);
-    const webStream = Readable.toWeb(fileStream) as ReadableStream<Uint8Array>;
-
-    return new NextResponse(webStream, {
+    return new NextResponse(streamFile(fs.createReadStream(fullPath)), {
       headers: {
         "Content-Length": fileSize.toString(),
         "Content-Type": contentType,

@@ -9,6 +9,7 @@ import os from "os";
 import fs from "fs/promises";
 import { existsSync } from "fs";
 import { buildSceneKeyframePrompt } from "@/modules/animation/prompt-builder.service";
+import { generateGeminiVideo } from "@/providers/ai/gemini-video";
 
 export async function POST(
   req: NextRequest,
@@ -392,7 +393,7 @@ export async function POST(
     }
 
     // ==========================================
-    // 2. GOOGLE VEO PROVIDER (FALLBACK)
+    // 2. GEMINI OMNI VIDEO PROVIDER
     // ==========================================
     const apiKey = (body.apiKey as string)?.trim() || env.GEMINI_API_KEY;
 
@@ -402,7 +403,7 @@ export async function POST(
           success: false,
           code: "MISSING_API_KEY",
           error:
-            "Chưa cấu hình GEMINI_API_KEY để gọi Video Generation API. Bạn có thể nhập API Key trực tiếp hoặc dán Master Prompt vào công cụ AI khác.",
+            "Chưa cấu hình GEMINI_API_KEY trong .env.local để tạo video bằng Gemini Omni.",
           prompt: promptBundle.masterEpisodePrompt,
         },
         { status: 400 }
@@ -410,63 +411,40 @@ export async function POST(
     }
 
     try {
-      const ai = new GoogleGenAI({ apiKey });
-      const modelName = (body.model as string) || "veo-2.0-generate-001";
-
-      let op = await ai.models.generateVideos({
-        model: modelName,
-        prompt: promptBundle.masterEpisodePrompt,
-        config: {
-          aspectRatio: "9:16",
-          durationSeconds: 10,
-        },
-      });
-
-      let attempts = 0;
-      while (!op.done && attempts < 10) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        op = await ai.operations.getVideosOperation({
-          operation: op,
-        });
-        attempts++;
+      const videoData = await generateGeminiVideo(apiKey, promptBundle.masterEpisodePrompt, 10);
+      if (!videoData) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: "MISSING_VIDEO_OUTPUT",
+            error: "Gemini Omni không trả về video MP4.",
+            prompt: promptBundle.masterEpisodePrompt,
+          },
+          { status: 502 }
+        );
       }
 
-      if (op.done && op.response?.generatedVideos?.[0]?.video) {
-        const videoObj = op.response.generatedVideos[0].video;
-        const tempPath = path.join(
-          os.tmpdir(),
-          `ai-episode-${id}-${Date.now()}.mp4`
-        );
-
-        await ai.files.download({
-          file: videoObj,
-          downloadPath: tempPath,
-        });
-
+      const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gemini-omni-"));
+      const tempPath = path.join(tempDir, "video.mp4");
+      try {
+        await fs.writeFile(tempPath, Buffer.from(videoData, "base64"));
         const render = await animationService.saveFullEpisodeUploadedVideo(
           id,
           tempPath,
-          `ai-veo-episode-${episode.number}.mp4`
+          `ai-gemini-omni-episode-${episode.number}.mp4`
         );
-
-        await fs.unlink(tempPath).catch(() => {});
 
         return NextResponse.json({
           success: true,
           provider: "google",
-          message: "Đã tạo thành công video AI cho toàn bộ tập phim!",
+          message: "Đã tạo clip dọc 10 giây bằng Gemini Omni.",
           render,
           prompt: promptBundle.masterEpisodePrompt,
         });
+      } finally {
+        await fs.unlink(tempPath).catch(() => {});
+        await fs.rmdir(tempDir).catch(() => {});
       }
-
-      return NextResponse.json({
-        success: true,
-        provider: "google",
-        message: "Yêu cầu tạo video AI đã được gửi tới Google Video AI.",
-        operation: op,
-        prompt: promptBundle.masterEpisodePrompt,
-      });
     } catch (genError: any) {
       const errorMsg =
         genError?.message ||
@@ -482,7 +460,7 @@ export async function POST(
       } else if (errorMsg.includes("404") || errorMsg.includes("not found")) {
         errorCode = "MODEL_ACCESS_DENIED";
         userFriendlyError =
-          "Mô hình Video AI Veo chưa được kích hoạt trên API Key này (Yêu cầu tài khoản Vertex AI hoặc quyền truy cập Veo).";
+          "Dự án của API key chưa có quyền dùng Gemini Omni. Hãy kiểm tra Paid Tier 1 trong Google AI Studio.";
       }
 
       return NextResponse.json(

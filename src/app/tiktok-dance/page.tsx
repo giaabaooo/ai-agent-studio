@@ -73,10 +73,11 @@ interface GeneratedVideo {
   id: string;
   videoUrl: string;
   localPath: string;
-  characterImage: string;
+  characterImage?: string;
   mode: string;
   presetId: string;
   duration: number;
+  provider?: "gemini" | "veo" | "seedance";
   createdAt: string;
 }
 
@@ -94,6 +95,10 @@ export default function TikTokDanceStudioPage() {
   const modelFileInputRef = useRef<HTMLInputElement>(null);
 
   // Generation Mode
+  const [provider, setProvider] = useState<"gemini" | "fal" | "seedance">("gemini");
+  const isGemini = provider === "gemini";
+  const isSeedance = provider === "seedance";
+  const isFal = provider === "fal";
   const [mode, setMode] = useState<"preset" | "reference_video">("preset");
   const [selectedPresetId, setSelectedPresetId] = useState<string>("hip_sway");
   const [customPrompt, setCustomPrompt] = useState<string>("");
@@ -118,6 +123,7 @@ export default function TikTokDanceStudioPage() {
   const [history, setHistory] = useState<GeneratedVideo[]>([]);
   const [fullscreenVideoUrl, setFullscreenVideoUrl] = useState<string | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
+  const [canUseKlingForSample, setCanUseKlingForSample] = useState(false);
 
   const [activeJob, setActiveJob] = useState<{
     jobId: string;
@@ -149,14 +155,14 @@ export default function TikTokDanceStudioPage() {
   const [showKeyModal, setShowKeyModal] = useState(false);
 
   // Load history & saved Fal key on mount
-  const fetchHistory = async () => {
+  const fetchHistory = async (preferredVideo?: GeneratedVideo) => {
     try {
       const res = await fetch("/api/tiktok-dance/history");
       const data = await res.json();
       if (data.success && data.history) {
         setHistory(data.history);
-        if (data.history.length > 0 && !currentVideo) {
-          setCurrentVideo(data.history[0]);
+        if (preferredVideo || (data.history.length > 0 && !currentVideo)) {
+          setCurrentVideo(preferredVideo || data.history[0]);
         }
       }
     } catch {
@@ -249,7 +255,7 @@ export default function TikTokDanceStudioPage() {
       setReferenceVideoUrl(data.url);
       setReferenceVideoRelPath(data.localPath);
       setMode("reference_video");
-      success("Đã nạp video TikTok mẫu thành công! AI sẽ copy điệu nhảy từ video này.");
+      success("Đã nạp video TikTok mẫu.");
     } catch (err: any) {
       error(err.message || "Lỗi tải video mẫu");
     } finally {
@@ -293,32 +299,52 @@ export default function TikTokDanceStudioPage() {
     try {
       setIsGenerating(true);
       setLastError(null);
+      setCanUseKlingForSample(false);
       info(
-        mode === "reference_video"
+        isSeedance
+          ? "Đang gửi tác vụ tới Seedance Mini qua APIMaster..."
+          : isGemini
+          ? "Đang tạo video dọc 9:16 bằng Gemini Omni..."
+          : mode === "reference_video"
           ? "Đang nạp video mẫu và gửi tác vụ tới cụm máy chủ Kling AI..."
           : "Đang gửi tác vụ tạo video nhảy TikTok 9:16 tới Kling AI...",
         "Khởi tạo tác vụ"
       );
 
-      const res = await fetch("/api/tiktok-dance/generate", {
+      const res = await fetch(isSeedance ? "/api/tiktok-dance/seedance" : "/api/tiktok-dance/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          provider,
           characterImageRelPath: characterRelPath,
           mode,
           presetId: selectedPresetId,
           customPrompt,
+          prompt: isSeedance ? customPrompt.trim() || (mode === "reference_video"
+            ? "Match the dance movements in the sample video with natural, continuous motion."
+            : PRESET_OPTIONS.find((preset) => preset.id === selectedPresetId)?.description) : undefined,
           referenceVideoRelPath: referenceVideoRelPath,
           audioRelPath: audioRelPath,
-          duration,
-          falKey: falKey.trim() || undefined,
+          duration: mode === "reference_video" ? "auto" : duration,
+          falKey: isFal ? falKey.trim() || undefined : undefined,
         }),
       });
 
       const data = await res.json();
-      if (!res.ok || !data.success || !data.job?.jobId) {
+      if (!res.ok || !data.success) {
+        setCanUseKlingForSample(data.canUseKling === true);
         throw new Error(data.error || "Tạo video thất bại");
       }
+
+      if (isGemini) {
+        if (!data.video?.videoUrl) throw new Error("Gemini Omni không trả về video.");
+        setCurrentVideo(data.video);
+        if (data.warning) info(data.warning);
+        success("Đã tạo video bằng Gemini Omni.", "Hoàn tất");
+        await fetchHistory(data.video);
+        return;
+      }
+      if (!data.job?.jobId) throw new Error("Nhà cung cấp không trả về mã tác vụ.");
 
       const jobId = data.job.jobId;
       const targetDuration = data.job.duration;
@@ -334,30 +360,39 @@ export default function TikTokDanceStudioPage() {
       // Polling status loop: up to 250 attempts * 3.5s = ~875s (approx 14.5 minutes)
       let isDone = false;
       let finalVideo: GeneratedVideo | null = null;
+      let terminalError: string | undefined;
       let attempts = 0;
       const maxAttempts = 250;
 
       while (!isDone && attempts < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 3500));
+        await new Promise((r) => setTimeout(r, isSeedance ? 5000 : 3500));
         attempts++;
 
         try {
           const statusRes = await fetch(
-            `/api/tiktok-dance/status?jobId=${jobId}&falKey=${encodeURIComponent(falKey.trim())}`
+            isSeedance
+              ? `/api/tiktok-dance/seedance?jobId=${encodeURIComponent(jobId)}`
+              : `/api/tiktok-dance/status?jobId=${jobId}&falKey=${encodeURIComponent(falKey.trim())}`
           );
           const statusJson = await statusRes.json();
 
           if (!statusRes.ok || !statusJson.success) {
+            if (isSeedance && statusRes.status >= 400 && statusRes.status < 500) {
+              terminalError = statusJson.error || "Không thể tiếp tục tác vụ Seedance.";
+              break;
+            }
             throw new Error(statusJson.error || "Lỗi kiểm tra trạng thái video");
           }
 
           if (statusJson.isCompleted) {
             if (statusJson.video) {
+              if (statusJson.warning) info(statusJson.warning);
               finalVideo = statusJson.video;
               isDone = true;
               break;
             } else if (statusJson.error) {
-              throw new Error(statusJson.error);
+              terminalError = statusJson.error;
+              break;
             }
           } else {
             setActiveJob((prev) =>
@@ -376,13 +411,11 @@ export default function TikTokDanceStudioPage() {
         }
       }
 
-      if (!finalVideo) {
-        throw new Error("Quá thời gian xử lý (timeout sau 14 phút). Vui lòng thử lại hoặc giảm thời lượng.");
-      }
+      if (!finalVideo) throw new Error(terminalError || "Đã quá thời gian chờ video.");
 
-      success("Đã tạo video nhảy TikTok thành công! Khung hình sạch 100%.", "Hoàn tất");
+      success(isSeedance ? "Đã tạo video bằng Seedance Mini." : "Đã tạo video nhảy TikTok thành công!", "Hoàn tất");
       setCurrentVideo(finalVideo);
-      await fetchHistory();
+      await fetchHistory(finalVideo);
     } catch (err: any) {
       setLastError(err.message || "Lỗi khi tạo video TikTok Dance");
       error(err.message || "Lỗi khi tạo video TikTok Dance");
@@ -476,29 +509,64 @@ export default function TikTokDanceStudioPage() {
               <h1 className="text-xl sm:text-2xl font-black text-foreground tracking-tight flex items-center gap-2">
                 TikTok Dance & Fashion Studio
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/20 text-pink-300 border border-pink-500/30 uppercase tracking-wider">
-                Kling AI Engine
-              </span>
             </div>
             <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl">
-              Biến ảnh tĩnh thành video hot girl nhảy trend & thời trang boutique 9:16 siêu thực.{" "}
-              <strong className="text-pink-400">Cam kết 100% khung hình sạch</strong> (không dính ID TikTok, không logo, không watermark).
+              Tạo video nhảy và thời trang dọc 9:16.
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              onClick={() => setShowKeyModal(true)}
-              className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-xs font-semibold border border-purple-500/30 flex items-center gap-1.5 transition-all"
-            >
-              <Key className="w-3.5 h-3.5" />
-              <span>{falKey ? "API Key: Đã Nhập" : "🔑 Cấu Hình FAL_KEY"}</span>
-            </button>
-            <div className="px-3 py-1.5 rounded-xl bg-secondary/60 border border-border text-xs flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-muted-foreground">Kling Video API:</span>
-              <span className="font-bold text-foreground">Sẵn Sàng</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Nhà cung cấp video" className="flex flex-wrap gap-1 rounded-xl border border-border bg-black/40 p-1 text-xs">
+              <button
+                type="button"
+                aria-pressed={isGemini}
+                disabled={isGenerating}
+                onClick={() => {
+                  if (mode === "reference_video") setDuration("10");
+                  setMode("preset");
+                  setProvider("gemini");
+                  setLastError(null);
+                }}
+                className={`rounded-lg px-3 py-2 font-semibold ${isGemini ? "bg-indigo-600 text-white" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                Gemini Omni
+              </button>
+              <button
+                type="button"
+                aria-pressed={isFal}
+                disabled={isGenerating}
+                onClick={() => {
+                  setProvider("fal");
+                  if (duration !== "5" && duration !== "10") setDuration("10");
+                  setLastError(null);
+                }}
+                className={`rounded-lg px-3 py-2 font-semibold ${isFal ? "bg-indigo-600 text-white" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                Kling AI (Fal.ai)
+              </button>
+              <button
+                type="button"
+                aria-pressed={isSeedance}
+                disabled={isGenerating}
+                onClick={() => {
+                  setProvider("seedance");
+                  if (Number(duration) < 4) setDuration("10");
+                  setLastError(null);
+                }}
+                className={`rounded-lg px-3 py-2 font-semibold ${isSeedance ? "bg-indigo-600 text-white" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                Seedance Mini (APIMaster)
+              </button>
             </div>
+            {isFal && (
+              <button
+                onClick={() => setShowKeyModal(true)}
+                className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-xs font-semibold border border-purple-500/30 flex items-center gap-1.5 transition-all"
+              >
+                <Key className="w-3.5 h-3.5" />
+                <span>{falKey ? "API Key: Đã Nhập" : "🔑 Cấu Hình FAL_KEY"}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -563,7 +631,11 @@ export default function TikTokDanceStudioPage() {
             {/* Mode Tabs */}
             <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black/40 border border-border">
               <button
-                onClick={() => setMode("preset")}
+                disabled={isGenerating}
+                onClick={() => {
+                  if (mode === "reference_video") setDuration("10");
+                  setMode("preset");
+                }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all ${
                   mode === "preset"
                     ? "bg-gradient-to-r from-pink-500 to-purple-600 text-white shadow-md"
@@ -573,14 +645,18 @@ export default function TikTokDanceStudioPage() {
                 <span>💃 Điệu Cử Động Có Sẵn</span>
               </button>
               <button
-                onClick={() => setMode("reference_video")}
+                disabled={isGenerating}
+                onClick={() => {
+                  if (!isSeedance) setProvider("fal");
+                  setMode("reference_video");
+                }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all ${
                   mode === "reference_video"
                     ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <span>🎬 Copy Video TikTok Mẫu</span>
+                <span>{isSeedance ? "🎬 Theo Video Mẫu (Seedance)" : "🎬 Copy Video TikTok Mẫu (Kling)"}</span>
               </button>
             </div>
 
@@ -654,7 +730,7 @@ export default function TikTokDanceStudioPage() {
                       {referenceVideoUrl ? "Đã chọn video mẫu. Bấm để đổi video khác" : "Bấm để chọn video nhảy TikTok mẫu"}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      Hỗ trợ MP4, MOV dọc 9:16 (độ dài lý tưởng 5 – 10 giây)
+                      {isSeedance ? "Hỗ trợ MP4, MOV từ 4 đến 15 giây. APIMaster tính phí cả video mẫu và video tạo ra." : "Hỗ trợ MP4, MOV dọc 9:16, tối đa 30 giây."}
                     </p>
                   </div>
                 </div>
@@ -695,59 +771,25 @@ export default function TikTokDanceStudioPage() {
                 <label className="font-semibold text-muted-foreground flex items-center justify-between">
                   <span>Thời Lượng Video:</span>
                   <span className="text-[10px] text-pink-400">
-                    {mode === "reference_video" ? "Tối đa 30s" : "Chuẩn 5-10s"}
+                    {mode === "reference_video" ? (isSeedance ? "4–15 giây" : "Tối đa 30 giây") : isSeedance ? "4–15 giây" : isGemini ? "3–15 giây" : "5 hoặc 10 giây"}
                   </span>
                 </label>
 
                 {mode === "reference_video" ? (
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-4 gap-1.5">
-                      <button
-                        onClick={() => setDuration("auto")}
-                        className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold transition-all text-center ${
-                          duration === "auto"
-                            ? "border-purple-500 bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/50"
-                            : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground"
-                        }`}
-                        title="Render trọn vẹn theo video mẫu (lên đến 30 giây)"
-                      >
-                        Tự động (Full)
-                      </button>
-                      <button
-                        onClick={() => setDuration("10")}
-                        className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold transition-all text-center ${
-                          duration === "10"
-                            ? "border-purple-500 bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/50"
-                            : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        10 Giây
-                      </button>
-                      <button
-                        onClick={() => setDuration("15")}
-                        className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold transition-all text-center ${
-                          duration === "15"
-                            ? "border-purple-500 bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/50"
-                            : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        15 Giây
-                      </button>
-                      <button
-                        onClick={() => setDuration("20")}
-                        className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold transition-all text-center ${
-                          duration === "20"
-                            ? "border-purple-500 bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/50"
-                            : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        20 Giây
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground leading-tight bg-purple-500/10 p-2 rounded-lg border border-purple-500/20">
-                      💡 <strong>Tự động cắt (Trim)</strong>: Nếu video mẫu dài hơn thời gian chọn (ví dụ video 20s mà bạn chọn 15s), hệ thống sẽ tự động cắt 15s đầu của điệu nhảy và bài nhạc.
-                    </p>
-                  </div>
+                  <p className="rounded-xl border border-purple-500/20 bg-purple-500/10 p-2 text-xs text-muted-foreground">
+                    Bằng thời lượng video mẫu.
+                  </p>
+                ) : (isGemini || isSeedance) ? (
+                  <select
+                    aria-label="Thời lượng video"
+                    value={duration}
+                    onChange={(event) => setDuration(event.target.value)}
+                    className="w-full rounded-xl border border-border bg-secondary px-3 py-2 text-foreground"
+                  >
+                    {Array.from({ length: isSeedance ? 12 : 13 }, (_, index) => index + (isSeedance ? 4 : 3)).map((seconds) => (
+                      <option key={seconds} value={seconds}>{seconds} giây</option>
+                    ))}
+                  </select>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -829,11 +871,24 @@ export default function TikTokDanceStudioPage() {
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <p className="font-bold text-rose-200">Thông báo từ máy chủ / Kling AI:</p>
+                  <p className="font-bold text-rose-200">Thông báo tạo video</p>
                   <p className="leading-relaxed text-[11px] text-rose-300">{lastError}</p>
                 </div>
               </div>
-              {(lastError.includes("Exhausted balance") ||
+              {isSeedance && canUseKlingForSample && mode === "reference_video" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProvider("fal");
+                    setLastError(null);
+                    setCanUseKlingForSample(false);
+                  }}
+                  className="rounded-lg border border-purple-500/30 bg-purple-500/20 px-3 py-1.5 font-semibold text-purple-200 hover:bg-purple-500/30"
+                >
+                  Chuyển sang Kling và giữ mẫu
+                </button>
+              )}
+              {isFal && (lastError.includes("Exhausted balance") ||
                 lastError.includes("số dư") ||
                 lastError.includes("FAL_KEY") ||
                 lastError.includes("locked")) && (
@@ -869,7 +924,7 @@ export default function TikTokDanceStudioPage() {
                     <span className="relative inline-flex rounded-full h-3 w-3 bg-pink-500"></span>
                   </span>
                   <h4 className="text-xs sm:text-sm font-bold text-foreground flex items-center gap-2">
-                    <span>Kling AI Đang Dựng Video ({activeJob.durationLabel}s)</span>
+                    <span>{isSeedance ? "Seedance Mini" : "Kling AI"} đang dựng video ({activeJob.durationLabel}s)</span>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-purple-500/20 text-purple-300 border border-purple-500/30">
                       {Math.floor(activeJob.elapsedSeconds / 60)}m {activeJob.elapsedSeconds % 60}s
                     </span>
@@ -885,7 +940,7 @@ export default function TikTokDanceStudioPage() {
               {/* Stage indicators */}
               <div className="grid grid-cols-3 gap-2 text-[11px]">
                 <div className="p-2 rounded-xl bg-black/40 border border-purple-500/30 text-purple-300 font-medium text-center">
-                  1. Nạp video mẫu ✓
+                  {mode === "reference_video" ? "1. Nạp video mẫu ✓" : "1. Gửi ảnh ✓"}
                 </div>
                 <div
                   className={`p-2 rounded-xl border text-center font-medium ${
@@ -908,7 +963,7 @@ export default function TikTokDanceStudioPage() {
               </div>
 
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                {activeJob.status === "IN_QUEUE"
+                {isSeedance ? "Video sẽ xuất hiện ở đây khi APIMaster hoàn tất." : activeJob.status === "IN_QUEUE"
                   ? "Máy chủ Fal.ai đang cấp GPU để chạy tác vụ. Bạn sẽ thấy chuyển sang bước 3 ngay khi máy chủ nhận lệnh."
                   : "Kling AI đang quét khung xương và sinh từng khung hình 9:16 siêu thực. Quá trình này thường mất 3 - 6 phút cho video 15 giây. Hệ thống sẽ tự động ghép âm thanh gốc khi xong!"}
               </p>
@@ -918,7 +973,8 @@ export default function TikTokDanceStudioPage() {
           {/* Big Action Button */}
           <button
             onClick={handleGenerate}
-            disabled={isGenerating}
+            disabled={isGenerating || isUploadingModel ||
+              (mode === "reference_video" && (!referenceVideoRelPath || isUploadingRefVideo))}
             className="w-full py-4 rounded-2xl bg-gradient-to-r from-pink-500 via-purple-600 to-indigo-600 hover:from-pink-600 hover:to-indigo-700 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-pink-500/20 active:scale-[0.99] transition-all disabled:opacity-50"
           >
             {isGenerating ? (
@@ -927,13 +983,13 @@ export default function TikTokDanceStudioPage() {
                 <span>
                   {activeJob
                     ? `Đang Dựng Video (${Math.floor(activeJob.elapsedSeconds / 60)}m ${activeJob.elapsedSeconds % 60}s)...`
-                    : "Đang Khởi Tạo Tác Vụ..."}
+                    : isGemini ? "Gemini Omni đang dựng video..." : "Đang Khởi Tạo Tác Vụ..."}
                 </span>
               </>
             ) : (
               <>
                 <Flame className="w-5 h-5 fill-white" />
-                <span>TẠO VIDEO NHẢY TIKTOK NGAY (KLING AI)</span>
+                <span>{isSeedance ? "TẠO VIDEO BẰNG SEEDANCE MINI" : isGemini ? "TẠO VIDEO BẰNG GEMINI OMNI" : "TẠO VIDEO NHẢY TIKTOK NGAY (KLING AI)"}</span>
               </>
             )}
           </button>
@@ -950,7 +1006,7 @@ export default function TikTokDanceStudioPage() {
               </h3>
               {currentVideo && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  SẠCH 100% KHÔNG LOGO
+                  {currentVideo.provider === "seedance" ? "SEEDANCE MINI" : currentVideo.provider === "veo" ? "VEO LITE" : currentVideo.provider === "gemini" ? "GEMINI OMNI" : "KLING AI"}
                 </span>
               )}
             </div>

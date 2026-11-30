@@ -400,12 +400,14 @@ export default function EpisodeProductionPage({
       setFalBillingUrl(null);
 
       const modeText =
-        modeToUse === "all_scenes"
+        providerToUse === "google"
+          ? "clip dọc 10 giây từ kịch bản"
+          : modeToUse === "all_scenes"
           ? "trọn bộ 4 cảnh và tự động nối full tập"
           : sceneId
           ? "video 10s cho cảnh được chọn"
           : "1 cảnh mẫu 10s";
-      const providerLabel = providerToUse === "fal" ? "Kling AI qua Fal.ai" : "Google Video AI";
+      const providerLabel = providerToUse === "fal" ? "Kling AI qua Fal.ai" : "Gemini Omni";
       info(`Đang gọi ${providerLabel} để tạo ${modeText}...`, "Đang xử lý");
 
       const res = await fetch(`/api/animation/episodes/${id}/generate-ai-video`, {
@@ -614,9 +616,9 @@ export default function EpisodeProductionPage({
                     ? "bg-indigo-600 text-white shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
-                title="Sử dụng Google Video AI (Yêu cầu tài khoản Vertex AI)"
+                title="Tạo clip bằng Gemini Omni với dự án Google AI Studio Paid Tier 1"
               >
-                <span>Google Veo</span>
+                <span>Gemini Omni</span>
               </button>
             </div>
 
@@ -625,7 +627,7 @@ export default function EpisodeProductionPage({
               onClick={() => handleGenerateFullAIVideo(selectedProvider, "all_scenes", "10")}
               disabled={isGeneratingAI}
               className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs shadow-lg shadow-indigo-500/25 flex items-center gap-2 transition-all active:scale-95 disabled:opacity-50"
-              title="Tạo cả 4 cảnh bằng Kling AI và tự động dùng FFmpeg ghép thành video full tập 40 giây"
+              title={selectedProvider === "google" ? "Tạo clip dọc 10 giây từ kịch bản" : "Tạo cả 4 cảnh bằng Kling AI và ghép thành video 40 giây"}
             >
               {isGeneratingAI ? (
                 <>
@@ -635,7 +637,7 @@ export default function EpisodeProductionPage({
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>⭐ Tạo Full 4 Cảnh & Nối Tập (40s)</span>
+                  <span>{selectedProvider === "google" ? "Tạo Clip Gemini (10s)" : "⭐ Tạo Full 4 Cảnh & Nối Tập (40s)"}</span>
                 </>
               )}
             </button>
@@ -681,15 +683,17 @@ export default function EpisodeProductionPage({
             </button>
 
             {/* Quick 1-Scene 10s Test Button */}
-            <button
-              onClick={() => handleGenerateFullAIVideo(selectedProvider, "single", "10")}
-              disabled={isGeneratingAI}
-              className="px-3.5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground font-semibold text-xs border border-border flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
-              title="Tạo thử 1 cảnh 10s bằng Kling AI"
-            >
-              <Film className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Tạo Thử 1 Cảnh (10s)</span>
-            </button>
+            {selectedProvider === "fal" && (
+              <button
+                onClick={() => handleGenerateFullAIVideo("fal", "single", "10")}
+                disabled={isGeneratingAI}
+                className="px-3.5 py-2.5 rounded-xl bg-secondary hover:bg-secondary/80 text-foreground font-semibold text-xs border border-border flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
+                title="Tạo thử 1 cảnh 10s bằng Kling AI"
+              >
+                <Film className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Tạo Thử 1 Cảnh (10s)</span>
+              </button>
+            )}
 
             <button
               onClick={() => fullVideoFileInputRef.current?.click()}
@@ -741,11 +745,11 @@ export default function EpisodeProductionPage({
           <div className="flex items-center gap-3 text-indigo-400">
             <RotateCw className="w-5 h-5 animate-spin" />
             <span className="font-bold text-sm">
-              Đang kết nối Gemini API từ .env.local để khởi tạo video toàn tập...
+              Đang tạo video AI...
             </span>
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Hệ thống đang gửi kịch bản toàn tập (chuẩn 3D CGI 9:16) tới Google Video AI và xử lý trực tiếp trên trang. Vui lòng chờ trong giây lát.
+            Video sẽ xuất hiện ở trang này sau khi xử lý xong.
           </p>
         </div>
       )}
@@ -938,7 +942,7 @@ export default function EpisodeProductionPage({
                   Chưa có video cho tập này
                 </h4>
                 <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
-                  Bấm &quot;Tạo Video AI Toàn Tập&quot; để sinh tự động từ Gemini API, hoặc chọn file video MP4 của bạn để tải lên.
+                  Tạo video bằng nhà cung cấp đã chọn hoặc tải lên tệp MP4.
                 </p>
               </div>
               <div className="flex flex-col gap-2 max-w-xs mx-auto pt-2">
@@ -948,7 +952,7 @@ export default function EpisodeProductionPage({
                   className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 disabled:opacity-50"
                 >
                   <Sparkles className="w-4 h-4" />
-                  <span>⚡ Tạo Video AI Toàn Tập (Gemini API)</span>
+                  <span>{selectedProvider === "google" ? "Tạo Clip Gemini (10s)" : "Tạo Video Toàn Tập (Kling AI)"}</span>
                 </button>
                 <button
                   onClick={() => fullVideoFileInputRef.current?.click()}
@@ -1516,7 +1520,7 @@ export default function EpisodeProductionPage({
                     className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-98"
                   >
                     <Sparkles className="w-4 h-4" />
-                    <span>⚡ Tạo Video AI Toàn Tập (Không Cần Chia Cảnh)</span>
+                    <span>{selectedProvider === "google" ? "Tạo Clip Gemini (10s)" : "Tạo Video Toàn Tập (Kling AI)"}</span>
                   </button>
 
                   <button

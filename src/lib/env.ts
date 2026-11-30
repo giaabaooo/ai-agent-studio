@@ -10,6 +10,7 @@ const envSchema = z.object({
     .default("true"),
   GEMINI_API_KEY: z.string().optional().default(""),
   GEMINI_MODEL: z.string().default("gemini-3.8-flash"),
+  APIMASTER_API_KEY: z.string().default(""),
   SESSION_SECRET: z.string().min(16, "SESSION_SECRET must be at least 16 chars"),
   TOKEN_ENCRYPTION_KEY: z
     .string()
@@ -43,6 +44,7 @@ export const env = envSchema.parse({
   FREE_ONLY: process.env.FREE_ONLY || "true",
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || "",
   GEMINI_MODEL: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+  APIMASTER_API_KEY: process.env.APIMASTER_API_KEY || "",
   SESSION_SECRET:
     process.env.SESSION_SECRET ||
     "default-session-secret-change-in-production-min-16-chars",

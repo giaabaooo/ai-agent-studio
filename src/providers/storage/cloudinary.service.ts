@@ -174,13 +174,13 @@ class CloudinaryService {
     await this.loadConfig();
 
     const folder = this.getTargetFolder(subFolder);
-    const isVideo = mimeType.startsWith("video/");
+    const isVideoOrAudio = mimeType.startsWith("video/") || mimeType.startsWith("audio/");
 
     return new Promise((resolve, reject) => {
       const uploadStream = cloudinary.uploader.upload_stream(
         {
           folder,
-          resource_type: isVideo ? "video" : "image",
+          resource_type: isVideoOrAudio ? "video" : "image",
           public_id: filename ? path.parse(filename).name : undefined,
         },
         (error, result) => {

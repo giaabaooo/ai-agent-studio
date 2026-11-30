@@ -29,6 +29,7 @@ import {
   ImagePlus,
   Trash2,
   Mic,
+  ExternalLink,
 } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import { AnimationAssetType } from "@prisma/client";
@@ -942,7 +943,7 @@ export default function EpisodeProductionPage({
               </div>
               <div className="flex flex-col gap-2 max-w-xs mx-auto pt-2">
                 <button
-                  onClick={handleGenerateFullAIVideo}
+                  onClick={() => handleGenerateFullAIVideo()}
                   disabled={isGeneratingAI}
                   className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 disabled:opacity-50"
                 >
@@ -1510,7 +1511,7 @@ export default function EpisodeProductionPage({
                   <button
                     onClick={() => {
                       setIsRenderModalOpen(false);
-                      setIsAIGenerateModalOpen(true);
+                      handleGenerateFullAIVideo();
                     }}
                     className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all active:scale-98"
                   >
@@ -1521,7 +1522,7 @@ export default function EpisodeProductionPage({
                   <button
                     onClick={() => {
                       setIsRenderModalOpen(false);
-                      setIsUploadFullModalOpen(true);
+                      fullVideoFileInputRef.current?.click();
                     }}
                     className="w-full py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25 font-bold text-xs flex items-center justify-center gap-2 transition-all"
                   >

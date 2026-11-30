@@ -289,6 +289,8 @@ export class PromptBuilderService {
       targetDurationSec?: number;
       scenes: {
         orderIndex: number;
+        startSec?: number;
+        endSec?: number;
         setting?: string | null;
         action: string;
         dialogue?: string | null;
@@ -299,6 +301,12 @@ export class PromptBuilderService {
     characters: CharacterWithRefs[];
   }): {
     masterEpisodePrompt: string;
+    extendPrompts: {
+      sceneNumber: number;
+      timeRange: string;
+      label: string;
+      prompt: string;
+    }[];
     negativePrompt: string;
     flowSummary: string;
   } {
@@ -335,11 +343,13 @@ export class PromptBuilderService {
         ? `Original stylized 3D CGI cartoon, vertical 9:16. Sunny House dining table. MIT in yellow T-shirt with jackfruit patch, green shorts. BI BO tiny mint-green owl. BA SEN with silver hair in pink bà ba.`
         : `Continue seamless video animation from previous frame. Keep exact same characters, identical clothing, same room lighting.`;
 
+      const startSec = s.startSec ?? idx * 10;
+      const endSec = s.endSec ?? (idx + 1) * 10;
       const promptText = `${prefix} ACTION: ${baseAction}. Smooth 3D animation, expressive cute facial expressions, no text, no subtitles.`;
       return {
         sceneNumber: s.orderIndex,
-        timeRange: `${s.startSec}s – ${s.endSec}s`,
-        label: isFirst ? `Phần 1 (0-${s.endSec}s) - Prompt Khởi Đầu` : `Phần ${s.orderIndex} (${s.startSec}s-${s.endSec}s) - Prompt Nối Tiếp (Extend)`,
+        timeRange: `${startSec}s – ${endSec}s`,
+        label: isFirst ? `Phần 1 (0-${endSec}s) - Prompt Khởi Đầu` : `Phần ${s.orderIndex} (${startSec}s-${endSec}s) - Prompt Nối Tiếp (Extend)`,
         prompt: promptText,
       };
     });

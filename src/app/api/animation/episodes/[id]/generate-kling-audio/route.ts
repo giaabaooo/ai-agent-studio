@@ -126,7 +126,8 @@ export async function POST(
       const uploadedVideoUrl = initData.file_url;
 
       // 2. Submit to fal-ai/kling-video/video-to-audio
-      const promptHint = `3D Pixar animation sound effects, ${scene.title || ""}, playful ambient sounds, lively foley, high quality sound design`;
+      const sceneContext = scene.soundDirection || scene.setting || "";
+      const promptHint = `3D Pixar animation sound effects, ${sceneContext}, playful ambient sounds, lively foley, high quality sound design`;
       const submitRes = await fetch("https://queue.fal.run/fal-ai/kling-video/video-to-audio", {
         method: "POST",
         headers: {
